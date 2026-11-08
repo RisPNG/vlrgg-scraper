@@ -19,6 +19,7 @@ dependencies = [
     "redis[hiredis]",
     "arq",
     "rich",
+    "tzdata ; sys_platform == 'win32'",
 ]
 
 [project.optional-dependencies]
