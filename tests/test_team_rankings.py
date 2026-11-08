@@ -1169,7 +1169,7 @@ async def test_disabled_insights_and_summary_inputs_work_without_the_agent_depen
     assert preview["teams"] == {"team_a": "Team A", "team_b": "Team B"}
     assert preview["head_to_head"] == [{"team": "team_a", **record}]
     assert opened.insights is None
-    assert opened.model_dump(exclude={"insights"}) == details.model_dump()
+    assert opened.model_dump(exclude={"insights", "map_vods"}) == details.model_dump()
 
 
 def test_match_details_generate_pre_match_insights_once_within_a_day_of_the_start(monkeypatch, insight_providers):

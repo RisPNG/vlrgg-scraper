@@ -1,3 +1,4 @@
+import asyncio
 import time
 from typing import Annotated
 
@@ -39,7 +40,20 @@ async def get_match_by_id(id: deps.MatchId, client: deps.RedisDep) -> schemas.Ma
     deadline = time.monotonic() + settings.INSIGHTS_REQUEST_BUDGET_SECONDS
     details = await matches.cached_match_by_id(id, client)
     if settings.ENABLE_DATABASE:
-        from app.services import insights
+        from app.services import insights, match_vods
 
-        return await insights.attach(id, details, deadline)
+        response, vods = await asyncio.gather(insights.attach(id, details, deadline), match_vods.map_vods(id, details))
+        response.map_vods = vods
+        return response
     return schemas.MatchDetailsResponse(**dict(details))
+
+
+if settings.ENABLE_DATABASE:
+    from app.db.deps import DatabaseSessionDep
+    from app.schemas.riot import MatchExtra
+    from app.services import riot
+
+    @router.get("/{id}/extra")
+    async def get_match_extra(id: deps.MatchId, session: DatabaseSessionDep) -> MatchExtra:
+        """Return round-by-round Riot data for the match's maps that are linked to Riot games."""
+        return await riot.match_extra(session, id)

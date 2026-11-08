@@ -86,7 +86,9 @@ Environment variables (see `app/core/config.py`):
 - `ENABLE_MATCH_SUMMARIES`: Generate stored match summaries (default `false`). Requires `ENABLE_DATABASE`, Redis, `uv sync --frozen --extra agent`, and `LLM_API_KEY`.
 - `INSIGHTS_REQUEST_BUDGET_SECONDS`: Time a match detail request can spend on insights (default `12`).
 - `SUMMARY_TIMEOUT_SECONDS`: Timeout for each summary generation (default `45`).
-- `RIOT_API_KEY`: Riot esports API key for linking completed games to VLR maps. The job requires `ENABLE_DATABASE`, `ENABLE_CACHE`, the agent extra, and `LLM_API_KEY`.
+- `RIOT_API_KEY`: Riot's official esports match API key; set with `ENABLE_DATABASE`, a cron archives every completed game it lists. Linking those games to VLR maps additionally needs `LLM_API_KEY` and the agent extra; without it the archive still runs and only linking is skipped.
+- `LLM_API_KEY`: OpenAI-compatible model key; with `LLM_BASE_URL` and `LLM_MODEL` selecting the endpoint and model, it enables the question-answering endpoint, match summaries, and linking archived Riot games to VLR maps.
+- `RIOT_WEB_API_KEY`: valorantesports.com's frontend API key. Set with `ENABLE_DATABASE`, it enables every Riot web feature (live discovery, VOD offsets, on-demand brackets); unset, or without the database, no Riot web call is made and responses are VLR-only. Riot rotates the key when the site changes, so plan to replace it (rotation steps in [docs/cron.md](docs/cron.md)).
 
 PostgreSQL initialization and Alembic migrations run only with `ENABLE_DATABASE=true`. The default API omits favorites, client tokens, live push, and database-backed `/api/v2/rankings` routes. Enabling Redis caching alone does not ingest PostgreSQL history. See [docs/postgres.md](docs/postgres.md) for optional database setup and backups.
 

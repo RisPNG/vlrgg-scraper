@@ -53,6 +53,7 @@ def require_live_push() -> None:
 
 
 MatchId = Annotated[str, Path(pattern=r"^\d{1,10}$")]
+EventId = Annotated[str, Path(pattern=ID_REGEX)]
 TeamId = Annotated[str, Path(pattern=ID_REGEX)]
 RedisDep = Annotated[Redis, Depends(get_redis_client)]
 

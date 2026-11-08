@@ -8,8 +8,10 @@ from datetime import UTC, datetime
 import httpx2
 from openai import AsyncOpenAI
 from redis.asyncio import Redis
+from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app import schemas, utils
 from app.constants import (
@@ -24,7 +26,17 @@ from app.constants import (
 )
 from app.core.config import settings
 from app.db.models import RiotMatch
-from app.schemas.riot import Candidate, Game, GameLink, RecentGames, RiotGame, Side, VlrTeam
+from app.schemas.riot import (
+    Candidate,
+    ExtraMap,
+    Game,
+    GameLink,
+    MatchExtra,
+    RecentGames,
+    RiotGame,
+    Side,
+    VlrTeam,
+)
 from app.services import matches
 
 logger = logging.getLogger(__name__)
@@ -79,14 +91,17 @@ async def game(riot: httpx2.AsyncClient, riot_id: str) -> dict:
 
 
 def parse_game(riot_id: str, data: dict) -> Game | None:
-    """Read what linking needs from a Riot game.
+    """Read a completed Riot game, with whatever linking can use from it.
 
     :param riot_id: Riot game ID.
     :param data: The game's JSON.
-    :return: The game, or None when it is unfinished, on an unknown map, or not two full sides.
+    :return: The game, or None when Riot has not completed it or returned no round results yet. An unknown map or
+        unreadable sides leave the matching ``Game`` fields empty rather than dropping the game from the archive.
     :raises pydantic.ValidationError: When the JSON lacks the fields linking reads.
     """
     payload = RiotGame.model_validate(data)
+    if not payload.match_info.is_completed or not payload.round_results:
+        return None
     asset = payload.match_info.map_id.rsplit("/", 1)[-1]
     map_name = RIOT_MAP_NAMES.get(asset)
     if map_name is None:
@@ -100,16 +115,12 @@ def parse_game(riot_id: str, data: dict) -> Game | None:
         for side in ("Red", "Blue")
         if side in rounds_won
     }
-    if not payload.match_info.is_completed or map_name is None or len(sides) != 2:
-        return None
-    if not all(side.players for side in sides.values()):
-        return None
     return Game(
         riot_id=riot_id,
         map=map_name,
         started_at=datetime.fromtimestamp(payload.match_info.game_start_millis / 1000, UTC),
-        red=sides["Red"],
-        blue=sides["Blue"],
+        red=sides.get("Red"),
+        blue=sides.get("Blue"),
         data=data,
     )
 
@@ -140,12 +151,15 @@ def candidate_maps(game: Game, match_id: str, details: schemas.MatchWithDetails)
         whose score is not a won map, is never a candidate, so an aborted game cannot take a map still in play.
     """
     header = [(team.name, team.tag) for team in details.teams]
-    rounds = sorted([game.red.rounds_won, game.blue.rounds_won])
+    map_name, red, blue = game.map, game.red, game.blue
+    if map_name is None or red is None or blue is None:
+        return
+    rounds = sorted([red.rounds_won, blue.rounds_won])
     if not utils.map_won(*rounds):
         return
     for item in details.data:
         scores = sorted(team.score for team in item.teams if team.score is not None)
-        if item.live or item.map != game.map or scores != rounds:
+        if item.live or item.map != map_name or scores != rounds:
             continue
         teams = []
         for team in item.teams:
@@ -200,12 +214,15 @@ def accepts(game: Game, candidate: Candidate, link: GameLink) -> bool:
         are the sides' rounds won.
     """
     teams = {"team1": candidate.team1, "team2": candidate.team2}
+    red, blue = game.red, game.blue
+    if red is None or blue is None:
+        return False
     return (
         link.same_game
         and link.confidence >= RIOT_LINK_MIN_CONFIDENCE
         and {link.red_team, link.blue_team} == {"team1", "team2"}
-        and game.red.rounds_won == teams[link.red_team].map_score
-        and game.blue.rounds_won == teams[link.blue_team].map_score
+        and red.rounds_won == teams[link.red_team].map_score
+        and blue.rounds_won == teams[link.blue_team].map_score
     )
 
 
@@ -214,14 +231,18 @@ async def find_link(
 ) -> tuple[Candidate, GameLink] | None:
     """Find the one VLR map a Riot game is, for sure.
 
-    A game the model was asked about that links to no map, or to several, is remembered as turned down.
+    A candidate map the model turns down is remembered and not asked about again. The game as a
+    whole is remembered only when it fits several VLR maps, because a fitting map may still appear
+    in a later run.
 
     :param game: Riot game.
     :param listing: Cached VLR match list.
-    :param redis: Redis client for the VLR match details cache and turned-down games.
+    :param redis: Redis client for the VLR match details cache and turned-down candidates.
     :param pages: VLR match details fetched so far this run, by match ID; filled as matches are fetched.
     :return: The VLR map and the verdict that accepted it, or None unless exactly one map accepts the game.
     """
+    if not game.linkable:
+        return None
     accepted = []
     seen = set()
     for match in {match.id: match for match in listed_candidates(listing, game.started_at)}.values():
@@ -231,22 +252,26 @@ async def find_link(
             if (candidate.match_id, candidate.map_number) in seen:
                 continue
             seen.add((candidate.match_id, candidate.map_number))
+            key = RIOT_REJECTED_KEY.format(f"{game.riot_id}:{candidate.match_id}:{candidate.map_number}")
+            if await redis.get(key) is not None:
+                continue
             link = await decide(game, candidate)
             if accepts(game, candidate, link):
                 accepted.append((candidate, link))
             else:
                 logger.info("Riot game %s is not VLR %s map %s: %s", game.riot_id, match.id, candidate.map_number, link)
+                await redis.set(key, 1, ex=RIOT_REJECTED_TTL)
     if len(accepted) > 1:
         logger.warning("Riot game %s fits %d VLR maps; linking none", game.riot_id, len(accepted))
+        await reject(redis, game.riot_id)
+        return None
     if len(accepted) == 1:
         return accepted[0]
-    if seen:
-        await reject(redis, game.riot_id)
     return None
 
 
 async def reject(redis: Redis, riot_id: str) -> None:
-    """Remember a game as turned down, so later runs skip it while Riot still lists it.
+    """Remember a whole game as turned down, so later runs skip it while Riot still lists it.
 
     :param redis: Redis client.
     :param riot_id: Riot game ID.
@@ -256,7 +281,7 @@ async def reject(redis: Redis, riot_id: str) -> None:
 
 
 async def rejected(redis: Redis, riot_ids: list[str]) -> set[str]:
-    """Find the games remembered as turned down.
+    """Find the games remembered as turned down as a whole.
 
     :param redis: Redis client.
     :param riot_ids: Riot game IDs.
@@ -268,27 +293,139 @@ async def rejected(redis: Redis, riot_ids: list[str]) -> set[str]:
     return {riot_id for riot_id, flag in zip(riot_ids, flags, strict=True) if flag is not None}
 
 
-async def store(session: AsyncSession, game: Game, candidate: Candidate, link: GameLink) -> bool:
-    """Store a linked game, unless the game or its VLR map is already stored.
+async def archive(session: AsyncSession, game: Game) -> None:
+    """Store a completed game's whole data, keeping the VLR link it already has.
+
+    :param session: Caller-owned database session.
+    :param game: Riot game.
+    :return: None.
+    """
+    await session.execute(
+        insert(RiotMatch)
+        .values(riot_id=game.riot_id, started_at=game.started_at, data=game.data)
+        .on_conflict_do_update(
+            index_elements=[RiotMatch.riot_id],
+            set_={"started_at": game.started_at, "data": game.data},
+        )
+    )
+
+
+async def link(session: AsyncSession, game: Game, candidate: Candidate, verdict: GameLink) -> bool:
+    """Link a stored game to the VLR map it is, unless that map is already linked to another game.
 
     :param session: Caller-owned database session.
     :param game: Riot game.
     :param candidate: The VLR map it is.
-    :param link: The verdict that linked it.
-    :return: True when the game was stored.
+    :param verdict: The verdict that linked it.
+    :return: True when the game's row was linked.
     """
+    other = aliased(RiotMatch)
+    claimed = (
+        select(other.riot_id)
+        .where(
+            other.vlr_match_id == candidate.match_id,
+            other.map_number == candidate.map_number,
+        )
+        .exists()
+    )
     result = await session.execute(
-        insert(RiotMatch)
+        update(RiotMatch)
+        .where(RiotMatch.riot_id == game.riot_id, RiotMatch.vlr_match_id.is_(None), ~claimed)
         .values(
-            riot_id=game.riot_id,
             vlr_match_id=candidate.match_id,
             map_number=candidate.map_number,
-            started_at=game.started_at,
             linked_at=datetime.now(UTC),
-            data=game.data,
-            link=link.model_dump(),
+            link=verdict.model_dump(),
         )
-        .on_conflict_do_nothing()
         .returning(RiotMatch.riot_id)
     )
     return result.first() is not None
+
+
+async def match_extra(session: AsyncSession, match_id: str) -> MatchExtra:
+    """Read the Riot games linked to a VLR match's maps.
+
+    :param session: Request session.
+    :param match_id: VLR match id.
+    :return: The linked maps in order; a match with no linked game has none.
+    """
+    rows = await session.scalars(
+        select(RiotMatch).where(RiotMatch.vlr_match_id == match_id).order_by(RiotMatch.map_number)
+    )
+    return MatchExtra(maps=[_extra_map(row) for row in rows])
+
+
+def _extra_map(row: RiotMatch) -> ExtraMap:
+    """Turn a linked Riot game into its VLR map's extra data.
+
+    :param row: The stored game; its link names each Riot side's VLR team slot.
+    :return: The map's players and rounds, with Riot's player IDs replaced by names.
+    """
+    data = row.data
+    info = data["matchInfo"]
+    link = GameLink.model_validate(row.link)
+    slots = {"Red": link.red_team, "Blue": link.blue_team}
+    players = [p for p in data["players"] if p["teamId"] in slots]
+    names = {p["puuid"]: p["gameName"] for p in players}
+
+    def name(puuid: str | None) -> str | None:
+        return names.get(puuid, puuid) if puuid else None
+
+    def item(value: str | None) -> str | None:
+        return value.lower() if value else None
+
+    return ExtraMap.model_validate(
+        {
+            "map_number": row.map_number,
+            "map": RIOT_MAP_NAMES.get(info["mapId"].rsplit("/", 1)[-1]),
+            "started_at": row.started_at,
+            "duration_millis": info["gameLengthMillis"],
+            "patch": info["gameVersion"],
+            "players": [
+                {"name": p["gameName"], "team": slots[p["teamId"]], "agent_id": p["characterId"], **p["stats"]}
+                for p in players
+            ],
+            "rounds": [
+                {
+                    "number": r["roundNum"] + 1,
+                    "winner": slots[r["winningTeam"]],
+                    "winner_role": r["winningTeamRole"],
+                    "result": r["roundResult"],
+                    "plant_site": r.get("plantSite") or None,
+                    "planter": name(r.get("bombPlanter")),
+                    "defuser": name(r.get("bombDefuser")),
+                    "kills": [
+                        {
+                            "killer": name(k["killer"]),
+                            "victim": name(k["victim"]),
+                            "assistants": [name(a) for a in k["assistants"]],
+                            "time_millis": k["timeSinceRoundStartMillis"],
+                            "damage_type": k["finishingDamage"]["damageType"],
+                            "damage_item": item(k["finishingDamage"]["damageItem"]),
+                        }
+                        for k in sorted(
+                            (k for s in r["playerStats"] for k in s["kills"]),
+                            key=lambda k: k["timeSinceRoundStartMillis"],
+                        )
+                    ],
+                    "players": [
+                        {
+                            "name": name(s["puuid"]),
+                            "score": s["score"],
+                            **{
+                                field: sum(d[field] for d in s["damage"])
+                                for field in ("damage", "headshots", "bodyshots", "legshots")
+                            },
+                            "loadout_value": s["economy"]["loadoutValue"],
+                            "spent": s["economy"]["spent"],
+                            "remaining": s["economy"]["remaining"],
+                            "weapon_id": item(s["economy"]["weapon"]),
+                            "armor_id": item(s["economy"]["armor"]),
+                        }
+                        for s in r["playerStats"]
+                    ],
+                }
+                for r in data["roundResults"]
+            ],
+        }
+    )
