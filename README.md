@@ -1,4 +1,4 @@
-# VLR.gg Scraper
+# Val Esports Backend
 
 An unofficial FastAPI-based scraper for [vlr.gg](https://www.vlr.gg), providing Valorant esports data in a machine-readable JSON format.
 
@@ -100,10 +100,10 @@ The optional question-answering endpoint requires `uv sync --frozen --extra agen
 
 ```bash
 # Build image
-docker build -t vlrgg-scraper .
+docker build -t val-esports-backend .
 
 # Run container
-docker run -p 8000:8000 vlrgg-scraper
+docker run -p 8000:8000 val-esports-backend
 ```
 
 ### Production

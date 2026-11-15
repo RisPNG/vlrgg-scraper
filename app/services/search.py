@@ -42,7 +42,7 @@ def parse_result(result_data: Tag) -> schemas.SearchResult:
     elif "series" in url:
         category = constants.SearchCategory.SERIES
     else:
-        raise ScrapingError("Unknown VLR search category")
+        raise ScrapingError(f"Unknown search result category: {url}", url=url)
 
     if description := result_data.find("div", class_="search-item-desc"):
         description = utils.clean_string(description.text.strip())
