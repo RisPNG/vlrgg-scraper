@@ -107,8 +107,7 @@ Dynamic model creation and configuration.
 ## Deployment
 
 Production runs as a systemd user service (`deploy/systemd/val-esports-backend.service`),
-installed by `scripts/install-systemd-user.sh` and updated by `scripts/deploy.sh`. A
-`Dockerfile` is also available.
+installed by `scripts/install-systemd-user.sh` and updated by `scripts/deploy.sh`.
 
 - The service runs Gunicorn with the `uvicorn_worker.UvicornWorker` adapter on
   `gunicorn.sock`. It uses one web worker because each web process also starts arq
@@ -134,9 +133,7 @@ installed by `scripts/install-systemd-user.sh` and updated by `scripts/deploy.sh
 - The embedded arq supervisor reconnects after Redis restarts without recycling the
   web worker. Worker sizing and supervising arq separately remain open decisions.
 - GitHub Actions runs the offline tests (`ci.yml`), scheduled live parser checks
-  (`parser-health.yml`), and builds the Docker image to
-  `ghcr.io/akhilnarang/vlrgg-scraper` (`build-docker-image.yml`). The systemd deploy
-  is run by hand.
+  (`parser-health.yml`). The systemd deploy is run by hand.
 
 ## Development Workflow
 
@@ -144,4 +141,4 @@ installed by `scripts/install-systemd-user.sh` and updated by `scripts/deploy.sh
 2. **Testing**: see [testing.md](testing.md)
 3. **Linting**: `uv run ruff check` and `uv run ty check`
 4. **Documentation**: Auto-generated OpenAPI docs
-5. **Deployment**: `scripts/deploy.sh`, or the Docker image (see [Deployment](#deployment))
+5. **Deployment**: `scripts/deploy.sh` (see [Deployment](#deployment))

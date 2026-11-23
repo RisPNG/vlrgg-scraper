@@ -25,7 +25,7 @@ The running server documents every endpoint at `/docs` (Swagger UI), `/redoc`, a
 - [News Media](docs/news-media.md): news article content and media
 - [Standings](docs/standings.md): VCT standings
 - [Testing](docs/testing.md): test layout and commands
-- [Render and upstream updates](docs/render.md): database-free deployment and fork maintenance
+- [Deployment and upstream updates](docs/deployment.md): database-free deployment and fork maintenance
 
 ## Quick Start
 
@@ -95,16 +95,6 @@ PostgreSQL initialization and Alembic migrations run only with `ENABLE_DATABASE=
 The optional question-answering endpoint requires `uv sync --frozen --extra agent` and `LLM_API_KEY`. It can query the stateless scraper without a database. Its optional rate limiter requires Redis.
 
 ## Deployment
-
-### Docker
-
-```bash
-# Build image
-docker build -t val-esports-backend .
-
-# Run container
-docker run -p 8000:8000 val-esports-backend
-```
 
 ### Production
 
