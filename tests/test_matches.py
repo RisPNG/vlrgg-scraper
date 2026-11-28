@@ -64,6 +64,16 @@ async def test_match_details_follow_the_public_response_contract(http_response):
 
     assert [(item.number, item.map) for item in decider_result.data] == [(1, "Lotus"), (3, "Split")]
 
+    # A live round can render its win square before VLR adds the side class.
+    sideless = (FIXTURE_DIR / "match_12345.html").read_text().replace("rnd-sq mod-win mod-t", "rnd-sq mod-win").encode()
+    with patch("httpx2.AsyncClient.get", return_value=http_response("https://www.vlr.gg/12345", sideless)):
+        sideless_result = await matches.match_by_id("12345", AsyncMock())
+
+    assert [(round_.winner, round_.side) for round_ in sideless_result.data[0].rounds[:2]] == [
+        ("team2", ""),
+        ("team1", "defense"),
+    ]
+
     upcoming = (
         (FIXTURE_DIR / "match_12345.html").read_text().replace("1 Lotus", "1 TBD").replace("3 Split", "3 TBD").encode()
     )
