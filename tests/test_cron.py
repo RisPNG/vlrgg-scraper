@@ -1904,6 +1904,50 @@ def test_riot_web_link_scopes_gc_aliases_to_the_competition():
     ]
 
 
+def test_riot_web_link_alarms_on_a_shared_offset_but_not_on_rematches(caplog):
+    """A wrong TIMEZONE shifts pairs by about the same amount; rematches at scattered times must not page anyone."""
+    from app.services.riot_web_link import RiotCandidate, link
+
+    start = datetime(2026, 11, 24, 18, tzinfo=UTC)
+    riot = [
+        RiotCandidate(
+            f"11558123961058140{index}", start + timedelta(days=index), (f"Home {index}", f"Away {index}"), ""
+        )
+        for index in range(4)
+    ]
+
+    def listing(offsets):
+        return [
+            _vlr_listed(f"300{index}", f"Home {index}", f"Away {index}", start + timedelta(days=index) + offset)
+            for index, offset in enumerate(offsets)
+        ]
+
+    caplog.set_level(logging.ERROR)
+    assert (
+        link(riot, listing([timedelta(days=-1), timedelta(days=8), timedelta(days=2), timedelta(days=5)]), set()) == []
+    )
+    assert not caplog.records
+
+    assert (
+        link(
+            riot,
+            listing(
+                [
+                    timedelta(hours=-8),
+                    timedelta(hours=-7, minutes=-45),
+                    timedelta(hours=-8, minutes=-15),
+                    timedelta(days=8),
+                ]
+            ),
+            set(),
+        )
+        == []
+    )
+    assert [record.message for record in caplog.records] == [
+        "Riot and VLR times disagree for every name match; check TIMEZONE against the host zone"
+    ]
+
+
 def test_riot_web_reads_a_real_live_payload_and_links_it():
     """A captured live `getLiveDetails` payload parses, and its aliases link it to the VLR match."""
     from pathlib import Path

@@ -149,7 +149,9 @@ def link(riot: Sequence[RiotCandidate], vlr: Sequence[schemas.Match], claimed: s
 
     links = []
     taken = set(claimed)
-    name_pairs = tier1_pairs = 0
+    tier1_pairs = 0
+    # The nearest VLR offset of each name pair; a wrong TIMEZONE shifts them all by about the same amount.
+    offsets = []
     for candidate in sorted(riot, key=lambda series: series.start_time):
         if any(_is_tbd(name) for name in candidate.teams):
             continue
@@ -167,7 +169,7 @@ def link(riot: Sequence[RiotCandidate], vlr: Sequence[schemas.Match], claimed: s
         ]
         if not candidates:
             continue
-        name_pairs += 1
+        offsets.append(min((match.time - candidate.start_time for match in candidates), key=abs))
         within_two_hours = [
             match for match in candidates if abs(match.time - candidate.start_time) <= RIOT_WEB_LINK_WINDOW
         ]
@@ -212,6 +214,8 @@ def link(riot: Sequence[RiotCandidate], vlr: Sequence[schemas.Match], claimed: s
             )
         )
 
-    if name_pairs >= 3 and not tier1_pairs:
+    # Rematches miss the window at scattered offsets; three that agree within the window point at the clock.
+    offsets.sort()
+    if not tier1_pairs and any(later - earlier <= RIOT_WEB_LINK_WINDOW for earlier, later in zip(offsets, offsets[2:])):
         logger.error("Riot and VLR times disagree for every name match; check TIMEZONE against the host zone")
     return links
