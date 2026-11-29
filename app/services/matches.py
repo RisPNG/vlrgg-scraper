@@ -332,10 +332,9 @@ def get_map_data(data: ResultSet) -> tuple[list, int]:
 
                 win_type: str | None = None
                 if round_win_data := round_data.find_all("div", class_="mod-win"):
-                    side = {
-                        "mod-t": "attack",
-                        "mod-ct": "defense",
-                    }.get(round_win_data[0].get("class")[2], "")
+                    # A live round can render before VLR adds its side class.
+                    sides = {"mod-t": "attack", "mod-ct": "defense"}
+                    side = next((sides[name] for name in round_win_data[0].get("class") if name in sides), "")
 
                     if (img := round_win_data[0].find("img")) and (img_src := img.get("src")):
                         win_type = {
