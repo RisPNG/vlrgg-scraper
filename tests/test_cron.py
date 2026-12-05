@@ -1983,7 +1983,7 @@ def test_riot_web_reads_a_real_live_payload_and_links_it():
 
 @pytest.mark.asyncio
 async def test_riot_web_schedule_cron_links_each_riot_match_to_one_vlr_match(monkeypatch, caplog, make_database):
-    """Name pair plus time links one VLR match; ambiguity, TBD and a claimed id stay unlinked."""
+    """Name pair plus time links one VLR match, a half-decided one on its decided team; ambiguity and a claimed id stay unlinked."""
     import httpx2
     from sqlalchemy.ext.asyncio import create_async_engine
 
@@ -2099,7 +2099,7 @@ async def test_riot_web_schedule_cron_links_each_riot_match_to_one_vlr_match(mon
         alias: "1004",
         gc: "1005",
         mibr_gc: None,
-        tbd: None,
+        tbd: "1010",
         ambiguous: None,
         claimed: None,
         page_two: "1011",

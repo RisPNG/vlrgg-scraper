@@ -404,7 +404,7 @@ TWITCH_VOD_ID_REGEX = r"^\d{1,15}$"
 # Converted response; Riot's CDN caps at 60 s.
 RIOT_WEB_BRACKETS_KEY = "valesports:riot_web:brackets:{}"
 CACHE_TTL_RIOT_WEB_BRACKETS = 60
-RIOT_WEB_NAME_SUFFIXES = frozenset({"esports", "gaming", "clan"})
+RIOT_WEB_NAME_SUFFIXES = frozenset({"esports", "espor", "gaming", "clan"})
 # Riot display name -> VLR display names; a set, because Riot's "Fluxo" is two VLR teams.
 RIOT_WEB_TEAM_ALIASES: dict[str, frozenset[str]] = {
     "KRÜ Visa": frozenset({"KRÜ Esports"}),

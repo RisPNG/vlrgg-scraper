@@ -279,11 +279,21 @@ class NamePair(BaseModel):
     second: frozenset[str]
 
     def matches(self, other: NamePair) -> bool:
-        """Check whether two series name the same two teams, in either order.
+        """Check whether two series name the same teams, in either order.
+
+        An empty side is a team still to be decided. A series with one decided team matches only
+        another with one, on that team: a team plays one series at a time, while a fully named
+        series against a half-decided one could be a different round.
 
         :param other: The other series' name keys.
-        :return: True when both teams meet across the two pairs.
+        :return: True when every decided team meets across the two pairs.
         """
+        mine = [keys for keys in (self.first, self.second) if keys]
+        theirs = [keys for keys in (other.first, other.second) if keys]
+        if len(mine) != len(theirs) or not mine:
+            return False
+        if len(mine) == 1:
+            return bool(mine[0] & theirs[0])
         same_order = bool(self.first & other.first) and bool(self.second & other.second)
         crossed = bool(self.first & other.second) and bool(self.second & other.first)
         return same_order or crossed
