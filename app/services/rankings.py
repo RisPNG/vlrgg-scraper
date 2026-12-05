@@ -70,7 +70,7 @@ def _parse_ranking_page(path: str, content: bytes) -> schemas.Ranking:
         region=region_name,
         teams=[
             schemas.TeamRanking(
-                name=team.find("a")["data-sort-value"].strip(),
+                name=team.find("img")["alt"].strip(),
                 id=team.find("a")["href"].split("/")[2],
                 logo=utils.get_image_url(team.find("img")["src"]),  # type: ignore
                 rank=int(utils.clean_number_string(team.find("div", class_="rank-item-rank").get_text())),
