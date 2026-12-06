@@ -1571,7 +1571,7 @@ async def test_video_context_resolves_the_trackers_match(monkeypatch, tmp_path):
 
 @pytest.mark.asyncio
 async def test_riot_matches_cron_archives_games_then_links_them_when_a_vlr_map_appears(monkeypatch, make_database):
-    """Every completed Riot game is archived, and an unlinked one is linked once VLR has its map."""
+    """Every completed Riot game is archived, and an unlinked one is linked once VLR has its final score."""
     import httpx2
     from sqlalchemy.ext.asyncio import create_async_engine
 
@@ -1617,7 +1617,7 @@ async def test_riot_matches_cron_archives_games_then_links_them_when_a_vlr_map_a
             members=beta + alpha,
             rounds=[],
         ),
-        # VLR still shows Ascent live at 13-11, and Haven unfinished at 5-5; neither is a candidate yet.
+        # VLR still flags Ascent live at its final 13-11, which is a candidate; Haven unfinished at 5-5 is not.
         MatchData(
             number=4,
             map="Ascent",
@@ -1676,7 +1676,7 @@ async def test_riot_matches_cron_archives_games_then_links_them_when_a_vlr_map_a
         # A voided game and its replay both fit Lotus; neither is linked.
         "voided": game("Jam", 13, 9, 100),
         "replay": game("Jam", 13, 9, 140),
-        "still-live": game("Ascent", 13, 11, 180),
+        "still-live": game("Ascent", 11, 13, 180),
         "aborted": game("Triad", 5, 5, 200),
         # A codename RIOT_MAPS lacks is archived without a link, not dropped.
         "unknown-map": game("Void", 13, 3, 220),
@@ -1718,6 +1718,7 @@ async def test_riot_matches_cron_archives_games_then_links_them_when_a_vlr_map_a
         1: GameLink(red_team="team1", blue_team="team2", same_game=True, confidence=0.99, reason="rosters"),
         2: GameLink(red_team="team2", blue_team="team1", same_game=True, confidence=0.8, reason="unsure"),
         3: GameLink(red_team="team1", blue_team="team2", same_game=True, confidence=0.99, reason="rosters"),
+        4: GameLink(red_team="team2", blue_team="team1", same_game=True, confidence=0.99, reason="rosters"),
         6: GameLink(red_team="team1", blue_team="team2", same_game=True, confidence=0.99, reason="rosters"),
     }
     decide = AsyncMock(side_effect=lambda _game, candidate: verdicts[candidate.map_number])
@@ -1748,10 +1749,11 @@ async def test_riot_matches_cron_archives_games_then_links_them_when_a_vlr_map_a
     assert (by_id["linked"].vlr_match_id, by_id["linked"].map_number) == ("123", 1)
     assert by_id["linked"].data == games["linked"] and by_id["linked"].link["confidence"] == 0.99
     assert by_id["linked"].data["roundResults"] == games["linked"]["roundResults"]
+    assert (by_id["still-live"].vlr_match_id, by_id["still-live"].map_number) == ("123", 4)
     assert all(
         row.vlr_match_id is None and row.map_number is None and row.link is None and row.linked_at is None
         for riot_id, row in by_id.items()
-        if riot_id != "linked"
+        if riot_id not in {"linked", "still-live"}
     )
     assert by_id["no-vlr-map"].data == games["no-vlr-map"]
     assert by_id["unknown-map"].data == games["unknown-map"]
@@ -1788,12 +1790,16 @@ async def test_riot_matches_cron_archives_games_then_links_them_when_a_vlr_map_a
     assert (by_id["no-vlr-map"].vlr_match_id, by_id["no-vlr-map"].map_number) == ("123", 6)
     assert by_id["no-vlr-map"].link["confidence"] == 0.99 and by_id["no-vlr-map"].linked_at is not None
     assert by_id["no-vlr-map"].data == games["no-vlr-map"]
-    assert all(row.vlr_match_id is None for riot_id, row in by_id.items() if riot_id not in {"linked", "no-vlr-map"})
+    assert all(
+        row.vlr_match_id is None
+        for riot_id, row in by_id.items()
+        if riot_id not in {"linked", "still-live", "no-vlr-map"}
+    )
     # The model saw each fitting map's teams in panel order with their scoreboard players; 13-7 fit none
     # on the first run. The later run asked only about the newly scored map: turned-down and contested
     # games are remembered.
     asked = [call.args[1] for call in decide.await_args_list]
-    assert [candidate.map_number for candidate in asked] == [1, 2, 3, 3, 6]
+    assert [candidate.map_number for candidate in asked] == [1, 2, 3, 3, 4, 6]
     remembered = {
         key.removeprefix("valesports:riot:rejected:") for key in values if key.startswith("valesports:riot:rejected:")
     }

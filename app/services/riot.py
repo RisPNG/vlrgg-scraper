@@ -147,8 +147,9 @@ def candidate_maps(game: Game, match_id: str, details: schemas.MatchWithDetails)
     :param game: Riot game.
     :param match_id: VLR match ID.
     :param details: The VLR match's details.
-    :return: Candidate maps, with each team's scoreboard players resolved to its header team. A live map, or one
-        whose score is not a won map, is never a candidate, so an aborted game cannot take a map still in play.
+    :return: Candidate maps, with each team's scoreboard players resolved to its header team. Only a VLR map
+        scored exactly as the game's won final is a candidate, so an aborted game cannot take a map still in play.
+        VLR's live flag is ignored: it can stay on a finished map until the next map ends.
     """
     header = [(team.name, team.tag) for team in details.teams]
     map_name, red, blue = game.map, game.red, game.blue
@@ -159,7 +160,7 @@ def candidate_maps(game: Game, match_id: str, details: schemas.MatchWithDetails)
         return
     for item in details.data:
         scores = sorted(team.score for team in item.teams if team.score is not None)
-        if item.live or item.map != map_name or scores != rounds:
+        if item.map != map_name or scores != rounds:
             continue
         teams = []
         for team in item.teams:
