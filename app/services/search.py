@@ -22,36 +22,37 @@ async def get_data(search_category: constants.SearchCategory, search_term: str) 
             raise ScrapingError(url=str(response.url), upstream_status=response.status_code)
 
     soup = BeautifulSoup(response.content, "lxml")
-    return [parse_result(result) for result in soup.find_all("a", class_="search-item")]
+    return [parse_result(result) for result in soup.find_all("a", class_="sr-row")]
+
+
+SEARCH_CATEGORIES = {
+    "t": constants.SearchCategory.TEAM,
+    "p": constants.SearchCategory.PLAYER,
+    "e": constants.SearchCategory.EVENT,
+    "g": constants.SearchCategory.SERIES,
+}
 
 
 def parse_result(result_data: Tag) -> schemas.SearchResult:
     """
     Function to parse the search result data
 
-    :param result_data: A search item from VLR search page
+    :param result_data: A search row from VLR search page
     :return: The data parsed
     """
-    url = utils.get_href(result_data["href"])
-    if "team" in url:
-        category = constants.SearchCategory.TEAM
-    elif "event" in url:
-        category = constants.SearchCategory.EVENT
-    elif "player" in url:
-        category = constants.SearchCategory.PLAYER
-    elif "series" in url:
-        category = constants.SearchCategory.SERIES
-    else:
-        raise ScrapingError(f"Unknown search result category: {url}", url=url)
+    # data-acp is the type letter and id, e.g. t2; series links can be bare slugs such as /vct.
+    kind, result_id = result_data["data-acp"][0], result_data["data-acp"][1:]
+    if not (category := SEARCH_CATEGORIES.get(kind)):
+        raise ScrapingError(f"Unknown search result category: {result_data['data-acp']}", url=result_data["href"])
 
-    if description := result_data.find("div", class_="search-item-desc"):
+    if description := result_data.find("span", class_="sr-sub"):
         description = utils.clean_string(description.text.strip())
 
     return schemas.SearchResult.model_validate(
         {
-            "id": url.split("/")[-2],
+            "id": result_id,
             "img": utils.get_image_url(result_data.find("img")["src"]),
-            "name": utils.clean_string(result_data.find("div", class_="search-item-title").text.strip()),
+            "name": utils.clean_string(result_data.find("span", class_="sr-name").text.strip()),
             "category": category,
             "description": description,
         }
