@@ -55,7 +55,11 @@ async def test_team_response_includes_identity_socials_history_and_cache(http_ge
     assert result.tag == "PRX"
     assert (result.completed[0].opponent, result.completed[0].opponent_tag) == ("EDward Gaming", "EDG")
     assert all(match.opponent_tag for match in result.completed)
-    assert [(match.opponent, match.opponent_tag) for match in result.upcoming] == [("TBD", None)]
+    # A match with no countdown yet shows "TBD" where the countdown goes; its opponent is still named.
+    assert [(match.opponent, match.opponent_tag) for match in result.upcoming] == [
+        ("TBD", None),
+        ("Shopify Rebellion Black", "SRB"),
+    ]
     assert cached_result == result
     get.assert_not_called()
 
