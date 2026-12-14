@@ -16,10 +16,10 @@ def test_search_preserves_punctuation_and_the_public_result_contract():
         requested.append(request)
         return httpx2.Response(
             200,
-            text="""<a class="search-item" href="/team/624/paper-rex">
+            text="""<a class="sr-row" href="/team/624/paper-rex" data-acp="t624">
                 <img src="//owcdn.net/img/team.png">
-                <div class="search-item-title">Paper Rex</div>
-                <div class="search-item-desc">Singapore</div>
+                <span class="sr-name">Paper Rex</span>
+                <span class="sr-sub">Singapore</span>
             </a>""",
             request=request,
         )
