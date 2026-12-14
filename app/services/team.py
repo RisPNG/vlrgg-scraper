@@ -252,29 +252,16 @@ def parse_match(match_data: Tag) -> dict:
     }
     if eta := match_data.find("span", class_="rm-item-score-eta"):
         response["eta"] = utils.clean_string(eta.get_text())
-        response["opponent"] = utils.clean_string(
-            utils.as_tag(utils.as_tag(utils.as_tag(eta.find_next("div")).find_next("div")).find_next("div"))
-            .get_text()
-            .strip()
-            .split("\n")[0]
-        )
     elif score := match_data.find("div", class_="m-item-result"):
         response["score"] = utils.clean_string(score.get_text())
-        opponent_div = utils.as_tag(
-            utils.as_tag(utils.as_tag(score.find_next("div")).find_next("div")).find_next("div")
-        )
-        if "ff" in response["score"].lower():
-            response["opponent"] = utils.clean_string(opponent_div.get_text().strip().split("\n")[0])
-        else:
-            response["opponent"] = utils.clean_string(
-                utils.as_tag(opponent_div.find_next("div")).get_text().strip().split("\n")[0]
-            )
 
     if "score" not in response:
         response["score"] = ""
 
-    # Roster-"core" tags (e.g. "#ACM"): m-item-team[0] is this team, [1] the opponent.
+    # m-item-team[0] is this team, [1] the opponent, each with its name first and an optional tag and roster "core".
     teams = match_data.find_all("div", class_="m-item-team")
+    if len(teams) > 1:
+        response["opponent"] = utils.clean_string(teams[1].get_text().strip().split("\n")[0])
     if teams and (core := teams[0].find("div", class_="m-item-team-core")):
         response["roster_core"] = utils.clean_string(core.get_text())
     if len(teams) > 1 and (opp_core := teams[1].find("div", class_="m-item-team-core")):
