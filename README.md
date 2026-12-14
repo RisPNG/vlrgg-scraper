@@ -21,6 +21,7 @@ The running server documents every endpoint at `/docs` (Swagger UI), `/redoc`, a
 - [API Reference](docs/api.md): authentication, live match updates, and errors
 - [Architecture](docs/architecture.md): components, data flow, and deployment
 - [Caching](docs/caching.md): Redis caching
+- [Extensions](docs/extensions.md): loading packages kept in other repositories
 - [Background Jobs](docs/cron.md): cron schedules
 - [News Media](docs/news-media.md): news article content and media
 - [Standings](docs/standings.md): VCT standings
@@ -81,6 +82,7 @@ Environment variables (see `app/core/config.py`):
 - `DETECT_SOURCE_TIMEZONE`: Detect VLR's rendered source timezone once per HTTP client (default `true`). The first rendered-only match list may fetch one representative detail page; subsequent endpoints reuse the observed zone. Requests fail if the source zone cannot be established.
 - `TIMEZONE`: Explicit source timezone for rendered dates when `DETECT_SOURCE_TIMEZONE=false` (default `America/New_York`). Set it only after checking VLR's actual rendered zone for the service's outbound location. Machine timestamps and explicit offsets are interpreted independently of this setting.
 - `VLR_REQUEST_INTERVAL_SECONDS`: Minimum spacing between VLR request starts in the shared client (default `1`, minimum `0`). Concurrent API calls share this pacing within one worker process. This courtesy interval is not a verified VLR quota.
+- `EXTENSIONS`: a directory of extension packages to load at startup ([docs/extensions.md](docs/extensions.md)). Extension migrations run only with `ENABLE_DATABASE=true`, and setting it starts the worker path, so cron jobs need Redis.
 - `GOOGLE_APPLICATION_CREDENTIALS`: Path to Firebase credentials (for notifications)
 - `PREDICTION_SERVICE_URL`: Optional prediction service used for stored match insights when `ENABLE_DATABASE=true`. Insight generation also requires Redis.
 - `ENABLE_MATCH_SUMMARIES`: Generate stored match summaries (default `false`). Requires `ENABLE_DATABASE`, Redis, `uv sync --frozen --extra agent`, and `LLM_API_KEY`.

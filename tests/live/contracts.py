@@ -302,12 +302,12 @@ def check_match_list(matches: Sequence[Any], completed_status: Any = None) -> No
 def check_search_results(results: Sequence[Any]) -> None:
     """Invariants for search (`app/services/search.py`).
 
-    A `search-item` rename yields `[]` with no error, so an empty list for a term
+    A `sr-row` rename yields `[]` with no error, so an empty list for a term
     that certainly matches is itself the alarm.
     """
-    _require_min_len(results, 3, "search", "`search-item` selector (app/services/search.py)")
-    _require_ratio(results, lambda r: _nonempty(r.id), 1.0, "search[].id", "`search-item` link href")
-    _require_ratio(results, lambda r: _nonempty(r.name), 1.0, "search[].name", "`search-item-title` selector")
+    _require_min_len(results, 3, "search", "`sr-row` selector (app/services/search.py)")
+    _require_ratio(results, lambda r: _nonempty(r.id), 1.0, "search[].id", "`sr-row` data-acp")
+    _require_ratio(results, lambda r: _nonempty(r.name), 1.0, "search[].name", "`sr-name` selector")
 
 
 def check_event_list(events: Sequence[Any]) -> None:

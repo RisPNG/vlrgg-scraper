@@ -2,8 +2,9 @@
 
 Measured on 114 days (562 of 614 Riot series linked, with no same-team same-day collisions): an
 equal unordered normalised name pair plus a two-hour start-time window, then a six-hour window only
-when exactly one candidate remains. Ambiguity is
-never guessed at; an unlinked series simply stays VLR-only.
+when exactly one candidate remains. A series with one team still to be decided links on its decided
+team, so an upcoming final links before its other side is known. Ambiguity is never guessed at; an
+unlinked series simply stays VLR-only.
 """
 
 import logging
@@ -113,6 +114,19 @@ def team_keys(name: str, game_changers: bool, *, riot: bool) -> frozenset[str]:
     return frozenset(filter(None, {key} | aliases))
 
 
+def _side_keys(name: str, game_changers: bool, *, riot: bool) -> frozenset[str] | None:
+    """List a series side's keys: empty for a team still to be decided.
+
+    :param name: Team display name.
+    :param game_changers: Whether the competition is a Game Changers event.
+    :param riot: Whether the name is Riot's.
+    :return: The keys, an empty set for TBD, or None for a name that folds to nothing.
+    """
+    if _is_tbd(name):
+        return frozenset()
+    return team_keys(name, game_changers, riot=riot) or None
+
+
 def _is_tbd(name: str) -> bool:
     """Check whether a team name is a to-be-decided placeholder.
 
@@ -137,15 +151,11 @@ def link(riot: Sequence[RiotCandidate], vlr: Sequence[schemas.Match], claimed: s
     """
     entries = []
     for match in {match.id: match for match in vlr}.values():
-        if _is_tbd(match.team1.name) or _is_tbd(match.team2.name):
-            continue
         game_changers = is_game_changers(match.event)
-        pair = NamePair(
-            first=team_keys(match.team1.name, game_changers, riot=False),
-            second=team_keys(match.team2.name, game_changers, riot=False),
-        )
-        if pair.first and pair.second:
-            entries.append((match, pair, game_changers))
+        first = _side_keys(match.team1.name, game_changers, riot=False)
+        second = _side_keys(match.team2.name, game_changers, riot=False)
+        if first is not None and second is not None and (first or second):
+            entries.append((match, NamePair(first=first, second=second), game_changers))
 
     links = []
     taken = set(claimed)
@@ -153,15 +163,12 @@ def link(riot: Sequence[RiotCandidate], vlr: Sequence[schemas.Match], claimed: s
     # The nearest VLR offset of each name pair; a wrong TIMEZONE shifts them all by about the same amount.
     offsets = []
     for candidate in sorted(riot, key=lambda series: series.start_time):
-        if any(_is_tbd(name) for name in candidate.teams):
-            continue
         game_changers = is_game_changers(candidate.league_name)
-        pair = NamePair(
-            first=team_keys(candidate.teams[0], game_changers, riot=True),
-            second=team_keys(candidate.teams[1], game_changers, riot=True),
-        )
-        if not pair.first or not pair.second:
+        first = _side_keys(candidate.teams[0], game_changers, riot=True)
+        second = _side_keys(candidate.teams[1], game_changers, riot=True)
+        if first is None or second is None or not (first or second):
             continue
+        pair = NamePair(first=first, second=second)
         candidates = [
             match
             for match, other, other_game_changers in entries

@@ -57,7 +57,11 @@ async def test_team_response_includes_identity_socials_history_and_cache(http_ge
     assert (result.completed[0].opponent, result.completed[0].opponent_tag) == ("EDward Gaming", "EDG")
     assert all(match.opponent_tag for match in result.completed)
     assert all(match.status == "completed" and match.best_of is None for match in result.completed)
-    assert [(match.opponent, match.opponent_tag) for match in result.upcoming] == [("TBD", None)]
+    # A match with no countdown yet shows "TBD" where the countdown goes; its opponent is still named.
+    assert [(match.opponent, match.opponent_tag) for match in result.upcoming] == [
+        ("TBD", None),
+        ("Shopify Rebellion Black", "SRB"),
+    ]
     assert cached_result == result
     get.assert_not_called()
 
@@ -87,7 +91,6 @@ async def test_team_unannounced_match_has_no_start_time(http_get):
     with patch("httpx2.AsyncClient.get", side_effect=http_get(pages)):
         result = await team.get_team_data(TEAM_ID)
 
-    assert len(result.upcoming) == 1
     assert result.upcoming[0].date is None
 
 

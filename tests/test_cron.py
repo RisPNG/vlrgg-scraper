@@ -4,10 +4,11 @@ import logging
 import time
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import DEFAULT, AsyncMock, patch
+from unittest.mock import DEFAULT, AsyncMock, Mock, patch
 from zoneinfo import ZoneInfo
 
 import pytest
+from firebase_admin import App
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -117,14 +118,22 @@ def test_video_score_targets_its_original_game_number():
     paused = push.project_state("123", detail, video)
     assert paused is not None and paused.pause is not None
     assert paused.pause.model_dump(mode="json") == {"kind": "tech_pause", "reason": "GEAR"}
-    assert paused.semantic() != push.project_state("123", detail).semantic()
+    unpaused = push.project_state("123", detail)
+    assert unpaused is not None
+    assert paused.semantic() != unpaused.semantic()
+
+    def pause():
+        state = push.project_state("123", detail, video)
+        assert state is not None
+        return state.pause
+
     video.map_number = 3
-    assert push.project_state("123", detail, video).pause is None
+    assert pause() is None
     video.map_number = 5
-    assert push.project_state("123", detail, video).pause is not None
+    assert pause() is not None
     video.map_number = 4
     video.observed_at = int(time.time()) - constants.VIDEO_STALE_SECONDS - 1
-    assert push.project_state("123", detail, video).pause is None
+    assert pause() is None
 
 
 def test_finished_maps_floor_the_series_score_and_drop_unplayed_rounds():
@@ -794,11 +803,28 @@ async def test_arq_worker_recovers_after_redis_disconnect():
     )
 
     with (
-        patch("app.cron.worker.create_worker", side_effect=[failed_worker, replacement_worker]),
+        patch("app.cron.worker.create_worker", side_effect=[failed_worker, replacement_worker]) as create,
         patch("app.cron.worker._ARQ_RESTART_DELAY", 0),
     ):
-        arq_worker = worker.ArqWorker()
-        await arq_worker.start()
+        # With no job enabled there is nothing to run, and arq would refuse an empty worker.
+        with (
+            patch.multiple(
+                worker.settings,
+                ENABLE_CACHE=False,
+                ENABLE_ID_MAPPING=False,
+                ENABLE_LIVE_PUSH=False,
+                RIOT_API_KEY=None,
+                RIOT_WEB_API_KEY=None,
+            ),
+            patch.object(worker.extensions, "loaded", return_value=()),
+        ):
+            idle = worker.ArqWorker()
+            await idle.start()
+        assert idle.task is None and create.call_count == 0
+
+        with patch.object(worker.settings, "RIOT_API_KEY", "test-key"):
+            arq_worker = worker.ArqWorker()
+            await arq_worker.start()
         await asyncio.wait_for(replacement_started.wait(), timeout=1)
         await arq_worker.stop()
 
@@ -879,7 +905,7 @@ async def test_publish_direct_batches_past_the_firebase_limit(monkeypatch):
     tokens = [f"fcm-token:{index}" for index in range(501)]
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", DeprecationWarning)
-        message_ids = await fcm.publish_direct(object(), tokens, state)
+        message_ids = await fcm.publish_direct(Mock(spec=App), tokens, state)
 
     assert batches == [500, 1]
     assert len(message_ids) == 501
@@ -912,9 +938,9 @@ async def test_direct_delivery_failures_propagate_to_the_delivered_guard(monkeyp
     monkeypatch.setattr(fcm.push, "clear_rejected_token", clear_token)
     monkeypatch.setattr(fcm.messaging, "send_each_async", force)
     with pytest.raises(fcm.FCMError):
-        await fcm.publish_direct(object(), ["tok:1"], state)
+        await fcm.publish_direct(Mock(spec=App), ["tok:1"], state)
 
-    assert await live_push._send_fcm(["tok:1"], object(), state) is False
+    assert await live_push._send_fcm(["tok:1"], Mock(spec=App), state) is False
 
     async def unregistered(*, messages, dry_run, app):
         return messaging.BatchResponse(
@@ -922,7 +948,7 @@ async def test_direct_delivery_failures_propagate_to_the_delivered_guard(monkeyp
         )
 
     monkeypatch.setattr(fcm.messaging, "send_each_async", unregistered)
-    assert await live_push._send_fcm(["tok:2"], object(), state) is True
+    assert await live_push._send_fcm(["tok:2"], Mock(spec=App), state) is True
     assert cleared == ["tok:2"]
 
 
@@ -1571,7 +1597,7 @@ async def test_video_context_resolves_the_trackers_match(monkeypatch, tmp_path):
 
 @pytest.mark.asyncio
 async def test_riot_matches_cron_archives_games_then_links_them_when_a_vlr_map_appears(monkeypatch, make_database):
-    """Every completed Riot game is archived, and an unlinked one is linked once VLR has its map."""
+    """Every completed Riot game is archived, and an unlinked one is linked once VLR has its final score."""
     import httpx2
     from sqlalchemy.ext.asyncio import create_async_engine
 
@@ -1617,7 +1643,7 @@ async def test_riot_matches_cron_archives_games_then_links_them_when_a_vlr_map_a
             members=beta + alpha,
             rounds=[],
         ),
-        # VLR still shows Ascent live at 13-11, and Haven unfinished at 5-5; neither is a candidate yet.
+        # VLR still flags Ascent live at its final 13-11, which is a candidate; Haven unfinished at 5-5 is not.
         MatchData(
             number=4,
             map="Ascent",
@@ -1686,7 +1712,7 @@ async def test_riot_matches_cron_archives_games_then_links_them_when_a_vlr_map_a
         # A voided game and its replay both fit Lotus; neither is linked.
         "voided": game("Jam", 13, 9, 100),
         "replay": game("Jam", 13, 9, 140),
-        "still-live": game("Ascent", 13, 11, 180),
+        "still-live": game("Ascent", 11, 13, 180),
         "aborted": game("Triad", 5, 5, 200),
         # A codename RIOT_MAPS lacks is archived without a link, not dropped.
         "unknown-map": game("Void", 13, 3, 220),
@@ -1713,21 +1739,22 @@ async def test_riot_matches_cron_archives_games_then_links_them_when_a_vlr_map_a
             "roundResults": [],
         },
     }
-    pages = {"recent-matches/by-queue/tournamentmode": {"matchIds": list(games)}}
+    pages: dict[str, object] = {"recent-matches/by-queue/tournamentmode": {"matchIds": list(games)}}
     pages |= {f"matches/{riot_id}": data for riot_id, data in games.items()}
 
     requested = []
 
     async def get(url, *_args, **_kwargs):
         requested.append(url)
-        if isinstance(pages[url], int):
-            return httpx2.Response(pages[url], request=httpx2.Request("GET", url))
-        return SimpleNamespace(raise_for_status=lambda: None, json=lambda: pages[url])
+        if isinstance(page := pages[url], int):
+            return httpx2.Response(page, request=httpx2.Request("GET", url))
+        return SimpleNamespace(raise_for_status=lambda: None, json=lambda: page)
 
     verdicts = {
         1: GameLink(red_team="team1", blue_team="team2", same_game=True, confidence=0.99, reason="rosters"),
         2: GameLink(red_team="team2", blue_team="team1", same_game=True, confidence=0.8, reason="unsure"),
         3: GameLink(red_team="team1", blue_team="team2", same_game=True, confidence=0.99, reason="rosters"),
+        4: GameLink(red_team="team2", blue_team="team1", same_game=True, confidence=0.99, reason="rosters"),
         6: GameLink(red_team="team1", blue_team="team2", same_game=True, confidence=0.99, reason="rosters"),
     }
     decide = AsyncMock(side_effect=lambda _game, candidate: verdicts[candidate.map_number])
@@ -1756,12 +1783,14 @@ async def test_riot_matches_cron_archives_games_then_links_them_when_a_vlr_map_a
     # Every completed game with round results is archived, linked or not; the empty payload waits for rounds.
     assert set(by_id) == set(games) - {"empty"}
     assert (by_id["linked"].vlr_match_id, by_id["linked"].map_number) == ("123", 1)
+    assert by_id["linked"].link is not None
     assert by_id["linked"].data == games["linked"] and by_id["linked"].link["confidence"] == 0.99
     assert by_id["linked"].data["roundResults"] == games["linked"]["roundResults"]
+    assert (by_id["still-live"].vlr_match_id, by_id["still-live"].map_number) == ("123", 4)
     assert all(
         row.vlr_match_id is None and row.map_number is None and row.link is None and row.linked_at is None
         for riot_id, row in by_id.items()
-        if riot_id != "linked"
+        if riot_id not in {"linked", "still-live"}
     )
     assert by_id["no-vlr-map"].data == games["no-vlr-map"]
     assert by_id["unknown-map"].data == games["unknown-map"]
@@ -1798,12 +1827,16 @@ async def test_riot_matches_cron_archives_games_then_links_them_when_a_vlr_map_a
     assert (by_id["no-vlr-map"].vlr_match_id, by_id["no-vlr-map"].map_number) == ("123", 6)
     assert by_id["no-vlr-map"].link["confidence"] == 0.99 and by_id["no-vlr-map"].linked_at is not None
     assert by_id["no-vlr-map"].data == games["no-vlr-map"]
-    assert all(row.vlr_match_id is None for riot_id, row in by_id.items() if riot_id not in {"linked", "no-vlr-map"})
+    assert all(
+        row.vlr_match_id is None
+        for riot_id, row in by_id.items()
+        if riot_id not in {"linked", "still-live", "no-vlr-map"}
+    )
     # The model saw each fitting map's teams in panel order with their scoreboard players; 13-7 fit none
     # on the first run. The later run asked only about the newly scored map: turned-down and contested
     # games are remembered.
     asked = [call.args[1] for call in decide.await_args_list]
-    assert [candidate.map_number for candidate in asked] == [1, 2, 3, 3, 6]
+    assert [candidate.map_number for candidate in asked] == [1, 2, 3, 3, 4, 6]
     remembered = {
         key.removeprefix("valesports:riot:rejected:") for key in values if key.startswith("valesports:riot:rejected:")
     }
@@ -1968,6 +2001,7 @@ def test_riot_web_reads_a_real_live_payload_and_links_it():
     fixture = Path(__file__).parent / "fixtures" / "riot_web" / "live_gc_championship_2026.json"
     payload = json.loads(fixture.read_text())
     event = ScheduleEvent.model_validate(ScheduleEnvelope.model_validate(payload).data.schedule.events[0])
+    assert event.match is not None
     assert (event.match.id, [team.name for team in event.match.teams]) == (
         "117200188349540112",
         ["Gentle Mates", "Team Liquid VISA"],
@@ -1984,7 +2018,7 @@ def test_riot_web_reads_a_real_live_payload_and_links_it():
     candidate = RiotCandidate(
         event.match.id,
         event.start_time,
-        tuple(team.name for team in event.match.teams),
+        (event.match.teams[0].name, event.match.teams[1].name),
         event.league.name,
     )
     links = link([candidate], [listed], set())
@@ -1993,7 +2027,7 @@ def test_riot_web_reads_a_real_live_payload_and_links_it():
 
 @pytest.mark.asyncio
 async def test_riot_web_schedule_cron_links_each_riot_match_to_one_vlr_match(monkeypatch, caplog, make_database):
-    """Name pair plus time links one VLR match; ambiguity, TBD and a claimed id stay unlinked."""
+    """Name pair plus time links one VLR match, a half-decided one on its decided team; ambiguity and a claimed id stay unlinked."""
     import httpx2
     from sqlalchemy.ext.asyncio import create_async_engine
 
@@ -2109,7 +2143,7 @@ async def test_riot_web_schedule_cron_links_each_riot_match_to_one_vlr_match(mon
         alias: "1004",
         gc: "1005",
         mibr_gc: None,
-        tbd: None,
+        tbd: "1010",
         ambiguous: None,
         claimed: None,
         page_two: "1011",

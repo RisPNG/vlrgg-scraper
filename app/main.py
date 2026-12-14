@@ -9,7 +9,7 @@ from arq.connections import RedisSettings
 from fastapi import Depends, FastAPI, Request, Response
 from fastapi.middleware.gzip import GZipMiddleware
 
-from app import exceptions, i18n
+from app import exceptions, extensions, i18n
 from app.api import deps
 from app.api.v1.api import router
 from app.api.v2.api import router as api_v2_router
@@ -99,6 +99,10 @@ async def health() -> dict[str, str]:
 
 
 app.include_router(media_router)
+
+for extension in extensions.loaded():
+    if extension.router is not None:
+        router.include_router(extension.router)
 
 api_dependencies = [Depends(deps.verify_token)] if settings.API_KEYS else []
 app.include_router(router, prefix="/api/v1", dependencies=api_dependencies)

@@ -58,9 +58,9 @@ async def get_team_data(id: str, completed_pages: int = 1, include_completed: bo
     soup = BeautifulSoup(response.content, "lxml")
     upcoming_matches = BeautifulSoup(upcoming_matches_response.content, "lxml")
 
-    team_info = soup.find("div", class_="team-header")
-    name = utils.clean_string(team_info.find("h1").get_text())
-    img = utils.get_image_url(team_info.find("img")["src"])
+    team_info = utils.as_tag(soup.find("div", class_="team-header"))
+    name = utils.clean_string(utils.as_tag(team_info.find("h1")).get_text())
+    img = utils.get_image_url(utils.as_tag(team_info.find("img"))["src"])
 
     tag = ""
     website = None
@@ -69,7 +69,7 @@ async def get_team_data(id: str, completed_pages: int = 1, include_completed: bo
     if tag_element := team_info.find("h2"):
         tag = utils.clean_string(tag_element.get_text())
 
-    for link in soup.find("div", class_="team-header-links").find_all("a"):
+    for link in utils.as_tag(soup.find("div", class_="team-header-links")).find_all("a"):
         if link := link.get("href"):
             link = utils.expand_url(link)
             if not link:
@@ -82,9 +82,9 @@ async def get_team_data(id: str, completed_pages: int = 1, include_completed: bo
                 # fall through here leaves whichever happened to come last.
                 website = link
 
-    country = utils.clean_string(soup.find("div", class_="team-header-country").get_text())
+    country = utils.clean_string(utils.as_tag(soup.find("div", class_="team-header-country")).get_text())
 
-    team_data = soup.find("div", class_="team-summary-container-1")
+    team_data = utils.as_tag(soup.find("div", class_="team-summary-container-1"))
 
     # Rank doesn't show up on VLR sometimes - not sure why. So we default to 0 if we can't find it.
     if rank_div := team_data.find("div", class_="rank-num mod-"):
@@ -224,9 +224,13 @@ def parse_player(player_data: Tag) -> dict:
     :return: The parsed data
     """
     response = {
-        "id": utils.get_href(player_data.find("a")["href"]).split("/")[2],
-        "alias": utils.clean_string(player_data.find("div", class_="team-roster-item-name-alias").get_text()),
-        "img": utils.get_image_url(player_data.find("div", class_="team-roster-item-img").find("img")["src"]),
+        "id": utils.get_href(utils.as_tag(player_data.find("a"))["href"]).split("/")[2],
+        "alias": utils.clean_string(
+            utils.as_tag(player_data.find("div", class_="team-roster-item-name-alias")).get_text()
+        ),
+        "img": utils.get_image_url(
+            utils.as_tag(utils.as_tag(player_data.find("div", class_="team-roster-item-img")).find("img"))["src"]
+        ),
     }
     if name_div := player_data.find("div", class_="team-roster-item-name-real"):
         response["name"] = utils.clean_string(name_div.get_text())
@@ -234,7 +238,7 @@ def parse_player(player_data: Tag) -> dict:
     if role := player_data.find("div", class_="team-roster-item-name-role"):
         response["role"] = utils.clean_string(role.get_text())
     elif role := player_data.find("i", class_="fa fa-star"):
-        response["role"] = utils.clean_string(role["title"])
+        response["role"] = utils.clean_string(utils.attr(role, "title"))
     return response
 
 
@@ -251,7 +255,11 @@ def parse_match(
     """
     event, *stage = [
         f
-        for f in match_data.find("div", class_="m-item-event text-of").get_text().strip().replace("\t", "").split("\n")
+        for f in utils.as_tag(match_data.find("div", class_="m-item-event text-of"))
+        .get_text()
+        .strip()
+        .replace("\t", "")
+        .split("\n")
         if f
     ]
     response = {
@@ -263,22 +271,16 @@ def parse_match(
     if eta := match_data.find("span", class_="rm-item-score-eta"):
         response["status"] = constants.MatchStatus.UPCOMING
         response["eta"] = utils.clean_string(eta.get_text())
-        response["opponent"] = utils.clean_string(
-            eta.find_next("div").find_next("div").find_next("div").get_text().strip().split("\n")[0]
-        )
     elif score := match_data.find("div", class_="m-item-result"):
         response["score"] = utils.clean_string(score.get_text())
-        opponent_div = score.find_next("div").find_next("div").find_next("div")
-        if "ff" in response["score"].lower():
-            response["opponent"] = utils.clean_string(opponent_div.get_text().strip().split("\n")[0])
-        else:
-            response["opponent"] = utils.clean_string(opponent_div.find_next("div").get_text().strip().split("\n")[0])
 
     if "score" not in response:
         response["score"] = ""
 
-    # Roster-"core" tags (e.g. "#ACM"): m-item-team[0] is this team, [1] the opponent.
+    # m-item-team[0] is this team, [1] the opponent, each with its name first and an optional tag and roster "core".
     teams = match_data.find_all("div", class_="m-item-team")
+    if len(teams) > 1:
+        response["opponent"] = utils.clean_string(teams[1].get_text().strip().split("\n")[0])
     if teams and (core := teams[0].find("div", class_="m-item-team-core")):
         response["roster_core"] = utils.clean_string(core.get_text())
     if len(teams) > 1 and (opp_core := teams[1].find("div", class_="m-item-team-core")):
