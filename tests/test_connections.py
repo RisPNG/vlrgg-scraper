@@ -67,6 +67,34 @@ async def test_shared_source_timezone_calibrates_once_and_resets_with_the_client
 
 
 @pytest.mark.asyncio
+async def test_a_tentative_match_does_not_stop_the_source_timezone_calibration(monkeypatch):
+    monkeypatch.setattr(settings, "DETECT_SOURCE_TIMEZONE", True)
+    monkeypatch.setattr(settings, "VLR_REQUEST_INTERVAL_SECONDS", 0)
+    monkeypatch.setattr(connections, "http_client", None)
+    soup = BeautifulSoup((FIXTURE_DIR / "team_624_completed_page1.html").read_bytes(), "lxml")
+    cards = soup.select("a.m-item")
+    cards[0].select_one(".m-item-date").string = "2027/01/15 1:00 am"
+    cards[1].select_one(".m-item-date").string = "2026/10/09 5:00 pm"
+    listing = str(soup)
+    # VLR lists a clock for a match whose own page says "Date tentative; match time TBD" and shows only a date.
+    tentative = '<div class="match-header-date"><div class="moment-tz-convert">Friday, January 15</div></div>'
+    confirmed = (FIXTURE_DIR / "match_timezone_singapore.html").read_text()
+    details = {cards[0]["href"]: tentative, cards[1]["href"]: confirmed}
+    requested = []
+
+    def respond(request):
+        requested.append(request.url.path)
+        content = details.get(request.url.path, listing)
+        return httpx2.Response(200, text=content, headers={"content-type": "text/html"}, request=request)
+
+    monkeypatch.setattr(connections, "build_transport", lambda: httpx2.MockTransport(respond))
+    completed = await team.get_team_matches_page("624")
+
+    assert completed[1].date == datetime(2026, 10, 9, 9, tzinfo=UTC)
+    assert requested[1:] == [cards[0]["href"], cards[1]["href"]]
+
+
+@pytest.mark.asyncio
 async def test_unobserved_source_timezone_does_not_publish_a_guessed_time(monkeypatch):
     monkeypatch.setattr(settings, "DETECT_SOURCE_TIMEZONE", True)
     monkeypatch.setattr(settings, "VLR_REQUEST_INTERVAL_SECONDS", 0)

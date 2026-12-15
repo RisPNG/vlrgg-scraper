@@ -12,7 +12,7 @@ import httpx2
 from bs4 import BeautifulSoup
 from redis.asyncio import ConnectionPool
 
-from app.constants import PREFIX, REQUEST_TIMEOUT
+from app.constants import MAX_TIMEZONE_ANCHORS, PREFIX, REQUEST_TIMEOUT
 from app.core.config import settings
 from app.exceptions import ScrapingError
 from app.utils import parse_match_datetime
@@ -141,25 +141,22 @@ class VLRSourceTimezone:
                 response.extensions["vlr_timezone"] = self.zone
             return
         cards = soup.select("a.match-item, a.m-item")
-        anchor = next(
-            (
-                card.get("href")
-                for card in cards
-                if card.select_one("[data-utc-ts]") is None
-                and (date := card.select_one(".m-item-date, .match-item-time")) is not None
-                and "tbd" not in date.get_text().casefold()
-                and re.search(r"\d{1,2}:\d{2}", date.get_text())
-            ),
-            None,
-        )
-        if anchor and self.zone is None:
+        anchors = [
+            card.get("href")
+            for card in cards
+            if card.select_one("[data-utc-ts]") is None
+            and (date := card.select_one(".m-item-date, .match-item-time")) is not None
+            and "tbd" not in date.get_text().casefold()
+            and re.search(r"\d{1,2}:\d{2}", date.get_text())
+        ]
+        if anchors and self.zone is None:
             async with self._lock:
+                for anchor in anchors[:MAX_TIMEZONE_ANCHORS]:
+                    if self.zone is not None or self.client is None:
+                        break
+                    await self.client.get(f"{PREFIX}/{str(anchor).lstrip('/')}")
                 if self.zone is None:
-                    if self.client is None:
-                        raise ScrapingError("Unable to determine VLR's rendered timezone", url=str(response.url))
-                    detail = await self.client.get(f"{PREFIX}/{str(anchor).lstrip('/')}")
-                    if detail.status_code != 200 or self.zone is None:
-                        raise ScrapingError("Unable to determine VLR's rendered timezone", url=str(response.url))
+                    raise ScrapingError("Unable to determine VLR's rendered timezone", url=str(response.url))
         if self.zone is not None:
             response.extensions["vlr_timezone"] = self.zone
 

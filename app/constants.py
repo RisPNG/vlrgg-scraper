@@ -274,6 +274,8 @@ RANKING_WINDOW_DAYS = 180  # series older than this do not count towards RANKING
 MATCH_SCOPE_MAP_INDEX = -1
 # Timezone matches are dated in, matching the source's local match day.
 MATCH_TIMEZONE = "America/New_York"
+# A listed clock can be a placeholder whose detail page shows none, so calibration tries a few matches.
+MAX_TIMEZONE_ANCHORS = 5
 
 
 PREDICTION_TIMEOUT_SECONDS = 2.0  # a slower prediction service answer falls back to Elo
